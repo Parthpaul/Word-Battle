@@ -1,0 +1,141 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Word Battle</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<style>
+:root{--bg:#0B0D14;--card:#1B2232;--p:#8B5CF6;--c:#22D3EE;--ok:#22C55E;--no:#EF4444;--t:#F8FAFC;--m:#94A3B8;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:auto;padding:16px}h1{font-size:clamp(28px,6vw,48px);line-height:1.1;margin:24px 0 8px}
+.card{background:var(--card);border-radius:16px;padding:16px;margin:12px 0}.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.row>.card{flex:1;min-width:220px;margin:0}
+button,input,select{font:inherit;border-radius:10px;border:1px solid #334155;background:#141824;color:var(--t);padding:10px 14px}
+button{background:var(--p);border:0;cursor:pointer;font-weight:700}button:disabled{opacity:.4}button.q{background:#334155}
+.on{box-shadow:0 0 0 2px var(--p),0 0 24px #8B5CF688}.m{color:var(--m)}
+.L{width:120px;height:120px;border-radius:50%;margin:12px auto;display:grid;place-items:center;font-size:64px;font-weight:900;border:4px solid var(--c);box-shadow:0 0 32px #22D3EE66}
+.time{font-size:34px;text-align:center;font-variant-numeric:tabular-nums}.word{display:flex;gap:8px}.word b{font-size:28px;color:var(--c)}.word input{flex:1;min-width:0}
+nav{display:flex;gap:6px;flex-wrap:wrap;align-items:center}nav b{margin-right:auto;font-size:20px}nav button{background:none;padding:6px 10px}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;text-align:left;border-bottom:1px solid #334155}
+.f{position:fixed;top:-20px;width:9px;height:14px;animation:fall 3s linear forwards;pointer-events:none}@keyframes fall{to{transform:translateY(105vh) rotate(720deg)}}
+@media(prefers-reduced-motion){.f{display:none}}
+.arena{background:#0C3040;border-radius:20px;padding:12px;margin:12px auto;max-width:560px}
+.sc{width:60%;margin:0 auto;text-align:center}.sc th{background:#17607F;text-align:center}.sc td{background:#CDD3DC;color:#000;font-weight:800;font-size:20px;text-align:center}
+.bar{position:relative;background:#FFC000;color:#111;border-radius:18px;padding:30px 16px 14px;margin:44px 0 12px;min-height:105px}
+.face{position:absolute;width:76px;top:-42px;left:-4px}.mine .face{left:auto;right:-4px;top:auto;bottom:-20px}
+.who{position:absolute;left:80px;top:4px}.mine .who{left:auto;right:16px}
+.dots{text-align:center;font-size:24px;font-weight:800}.bar .word{margin-right:70px}.bar .word b{color:#111}.bar input{background:#FFF3C4;color:#111}
+.clock{position:absolute;left:45%;top:-24px;width:52px;height:52px;border-radius:50%;border:4px solid #17425A;display:grid;place-items:center;font-weight:900;color:#000;background:#fff;text-shadow:0 0 4px #fff}
+.vc{background:#0D0D0D;border-radius:36px;padding:16px 26px;margin:28px 0 0;overflow-wrap:anywhere}.vc h2{text-align:center}
+.bar input::placeholder{font-size:28px;font-weight:900;color:#0006}.bar input{height:56px}.bar input.bad{border:3px solid var(--no);box-shadow:0 0 0 4px #EF444488}
+#pop{position:fixed;inset:0;background:#000A;display:grid;place-items:center;padding:16px;text-align:center;z-index:9}#pop h2{color:var(--no)}
+</style></head><body><main id="app"></main><script>
+// Paste your Supabase project URL and anon (public) key here to enable login and the global leaderboard
+const SB_URL='https://ylimcecqnxbbevdqaruv.supabase.co',SB_KEY='sb_publishable_efNaY3dcwM1zRnTNftfV3A_WszxwLT1';
+const $=i=>document.getElementById(i),app=$('app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const get=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}},put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let stats=get('wb')||{games:0,wins:0,streak:0,best:0,hist:[]},name=get('wbn')||'Player';
+let S,peer,conn,me=0,solo=false,busy=false,deadline=0,left=0,grace,saved;
+const cache={};
+async function lookup(w){ // null = not a word, throws = API unavailable
+ if(w in cache)return cache[w];
+ const r=await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/'+w);
+ if(r.status===404)return cache[w]=null;
+ if(!r.ok)throw 0;
+ const e=(await r.json())[0],ms=e.meanings,x=ms.flatMap(m=>m.definitions).find(d=>d.example),m=ms[0];
+ return cache[w]={w,ipa:e.phonetic||'',pos:m.partOfSpeech,def:m.definitions[0].definition,ex:x?x.example:''}}
+async function hi(t){if(!t)return'';try{const j=await(await fetch('https://api.mymemory.translated.net/get?langpair=en|hi&q='+encodeURIComponent(t.slice(0,450)))).json();return j.responseStatus==200?j.responseData.translatedText:''}catch{return''}}
+async function addHindi(v){[v.hw,v.hd,v.he]=await Promise.all([hi(v.w),hi(v.def),hi(v.ex)]);sync()}
+function beep(f){if(!S.cfg.sound)return;try{const a=beep.a||=new AudioContext,o=a.createOscillator(),g=a.createGain();g.gain.value=.08;o.frequency.value=f;o.connect(g).connect(a.destination);o.start();o.stop(a.currentTime+.15)}catch{}}
+
+const db=SB_URL&&window.supabase?supabase.createClient(SB_URL,SB_KEY):null;
+let user=null,avatar=get('wba')||'🦊';
+const zero={games:0,wins:0,losses:0,draws:0,streak:0,best_streak:0,best:0,total:0,words:0};
+stats={...zero,hist:[],...stats};
+const nav=()=>`<nav><b>⚔️ Word Battle</b><button onclick="home()">Home</button><button onclick="how()">How to play</button>${db?'<button onclick="board()">Leaderboard</button>':''}<button onclick="profile()">Profile</button>${db?`<button onclick="account()">${user?'Account':'Log in / Sign up'}</button>`:''}</nav>`;
+const page=h=>app.innerHTML=nav()+h;
+const off='<div class="card">Online accounts are not set up yet. Add your Supabase URL and key in the file to turn them on.</div>';
+function how(){page('<div class="card"><h2>How to play</h2><p>Start with any valid word. The next word begins with its last letter.</p><p>A valid new word earns 1 point. A wrong word or timeout costs 1 point, and your opponent can answer the same letter for 2. If both miss, the robot plays a word and nobody scores.</p><p>No repeats. The match ends at the agreed word target.</p></div>')}
+function profile(){page(`<div class="card"><h2>${esc(avatar)} ${esc(name)}</h2><label>Username <input id="pn" maxlength="16" value="${esc(name)}"></label> <label>Avatar <select id="pa">${['🦊','🐯','🦉','🐼','🚀','👑'].map(a=>`<option ${a==avatar?'selected':''}>${a}</option>`).join('')}</select></label> <button onclick="saveProfile()">Save profile</button>
+<p>Matches ${stats.games}, wins ${stats.wins}, losses ${stats.losses}, draws ${stats.draws}<br>Words in your matches ${stats.words}, highest score ${stats.best}, total score ${stats.total}<br>Win streak ${stats.streak}, best streak ${stats.best_streak}</p></div>`)}
+function saveProfile(){name=$('pn').value.trim()||'Player';avatar=$('pa').value;put('wbn',name);put('wba',avatar);push();profile()}
+async function push(){if(!user)return;const{hist,...n}=stats;const{error}=await db.from('profiles').upsert({id:user.id,username:name,avatar,...n});if(error)alert('Could not save online: '+error.message)}
+async function board(col='wins'){if(!db)return page(off);page('<p>Loading leaderboard…</p>');const{data,error}=await db.from('profiles').select('*').order(col,{ascending:false}).limit(20);
+ page(error?`<div class="card">Could not load: ${esc(error.message)}</div>`:`<div class="card"><h2>Global leaderboard</h2>${[['wins','Most wins'],['best_streak','Best streak'],['total','Total score'],['words','Most words']].map(([k,l])=>`<button class="${k==col?'':'q'}" onclick="board('${k}')">${l}</button>`).join(' ')}<table><tr><th>Rank</th><th>Player</th><th>Value</th></tr>${data.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.avatar)} ${esc(x.username)}</td><td>${+x[col]}</td></tr>`).join('')}</table></div>`)}
+function account(msg=''){if(!db)return page(off);page(user?`<div class="card">Signed in as ${esc(user.email)} <button onclick="logout()">Log out</button></div>`:`<div class="card"><h2>Log in or sign up</h2><input id="em" type="email" placeholder="Email"> <input id="pw" type="password" placeholder="Password (6+ characters)"><p><button onclick="auth('signInWithPassword')">Log in</button> <button class="q" onclick="auth('signUp')">Sign up</button></p><p>${esc(msg)}</p></div>`)}
+async function auth(m){const{data,error}=await db.auth[m]({email:$('em').value,password:$('pw').value});if(error)return account(error.message);if(!data.session)return account('Check your email to confirm, then log in.');await load(data.user);home()}
+async function load(u){const{data,error}=await db.from('profiles').select('*').eq('id',u.id).maybeSingle();if(error)return alert('Could not load profile: '+error.message);user=u;
+ if(data){const{id,username,avatar:a,...n}=data;stats={...zero,...n,hist:stats.hist};name=username;avatar=a}else await push()}
+async function logout(){await db.auth.signOut();user=null;stats={...zero,hist:[]};put('wb',stats);home()}
+function party(){for(let i=0;i<80;i++){const e=document.createElement('i');e.className='f';e.style.cssText=`left:${Math.random()*100}vw;background:${['#8B5CF6','#22D3EE','#22C55E','#F8FAFC'][i%4]};animation-delay:${Math.random()}s`;document.body.append(e);setTimeout(()=>e.remove(),4500)}}
+function home(msg=''){
+ app.innerHTML=nav()+`<h1>Challenge your vocabulary. Defeat your opponent.</h1><p class="m">One word leads to another. Think fast, spell smart, win the battle.</p>
+ <p style="color:var(--no)">${esc(msg)}</p><label>Your name <input id="nm" maxlength="16" value="${esc(name)}"></label>
+ <div class="row" style="margin-top:12px"><div class="card"><h3>Play with a friend</h3><button onclick="host()">Create room</button></div>
+ <div class="card"><h3>Play with robot</h3><button onclick="robot()">Start setup</button></div>
+ <div class="card"><h3>Join game</h3><input id="code" maxlength="6" placeholder="Room code" style="width:100%"> <button onclick="join()">Join room</button></div></div>
+ <div class="card">Games ${stats.games}, wins ${stats.wins}, current streak ${stats.streak}, highest score ${stats.best}<div class="m">${stats.hist.map(esc).join('<br>')||'No matches yet.'}</div></div>
+ <details class="card"><summary>How to play</summary>Start your word with the last letter of the previous one. A valid new word earns 1 point. A wrong word or timeout costs 1 point and your opponent can answer the same letter for 2. If both miss, the robot plays a word and nobody scores. No repeats.</details>`}
+const nm=()=>{name=$('nm').value.trim()||'Player';put('wbn',name)};
+function fresh(){return{phase:'lobby',names:[name,''],cfg:{time:60,target:50,min:3,sound:true},score:[0,0],right:[0,0],wrong:[0,0],bonusPts:[0,0],turn:0,L:'',bonus:false,used:[],vocab:[],log:[],ready:false,msg:''}}
+function robot(){nm();solo=true;me=0;S=fresh();S.names[1]='Robot';S.ready=true;render()}
+function host(){nm();solo=false;me=0;S=fresh();const code=Array.from({length:6},()=>'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.random()*31|0]).join('');S.code=code;
+ peer=new Peer('wordbattle-'+code);peer.on('open',render);peer.on('error',e=>{if(!conn)home('Could not create the room: '+e.type)});
+ peer.on('connection',c=>c.on('data',d=>{
+  if(d.t=='join'){if(conn&&conn!==c&&conn.open){c.send({t:'full'});return}
+   if(S.names[1]&&d.key!==saved){c.send({t:'full'});return}
+   conn=c;saved=d.key;clearTimeout(grace);S.names[1]=String(d.name).slice(0,16);S.msg=S.names[1]+' is connected.';
+   c.on('close',()=>{S.msg=S.names[1]+' is reconnecting (30s)';sync();grace=setTimeout(()=>finish(0,'forfeit'),30000)});sync()}
+  else if(c===conn){if(d.t=='ready'&&S.phase=='lobby'){S.ready=true;sync()}
+   if(d.t=='word'&&S.turn==1)play(String(d.w));if(d.t=='quit')finish(0,'forfeit')}}))}
+function join(){nm();const code=$('code').value.trim().toUpperCase();if(code.length!=6)return home('Enter the 6-character code.');
+ solo=false;me=1;S=null;const key=Math.random().toString(36).slice(2);let tries=0;peer=new Peer();
+ const link=()=>{conn=peer.connect('wordbattle-'+code,{reliable:true});
+  conn.on('open',()=>{tries=0;conn.send({t:'join',name,key})});
+  conn.on('data',d=>{if(d.t=='full'){peer.destroy();return home('That room is full.')}const old=S?.vocab.length;S=d.S;deadline=Date.now()+d.left;render();if(S.vocab.length>old)beep(660)});
+  conn.on('close',()=>{if(S?.phase!='over'&&++tries<10)setTimeout(link,3000)})};
+ peer.on('open',link);peer.on('error',()=>{if(!S)home('Invalid room code, or the host is offline.')});app.innerHTML='<p>Joining room…</p>'}
+function sync(){if(conn?.open)conn.send({t:'state',S,left:busy?left:Math.max(0,deadline-Date.now())});render()}
+
+function start(){S.phase='play';S.msg='Start with any word.';newTurn(0)}
+function newTurn(p){S.turn=p;deadline=Date.now()+S.cfg.time*1000;sync();if(solo&&p==1)setTimeout(botTurn,2500)}
+function record(v,who){S.used.push(v.w);v.by=who;S.vocab.unshift(v);S.L=v.w.slice(-1);addHindi(v)}
+function done(){if(S.used.length<S.cfg.target)return false;finish(S.score[0]==S.score[1]?-1:S.score[0]>S.score[1]?0:1);return true}
+async function play(raw){if(busy||S.phase!='play')return;const w=raw.trim().toLowerCase(),p=S.turn;if(S.used.includes(w))return;left=Math.max(0,deadline-Date.now());busy=true;S.msg='Checking "'+w+'"…';sync();
+ let v=null,why='not in the dictionary';
+ if(!/^[a-z]+$/.test(w))why='use letters only';else if(!w.startsWith(S.L))why='wrong starting letter';else if(S.used.includes(w))why='already used';else if(w.length<S.cfg.min)why='too short';
+ else try{v=await lookup(w)}catch{busy=false;deadline=Date.now()+left;S.msg='Dictionary unavailable. Try again.';return sync()}
+ busy=false;if(S.phase!='play')return;
+ if(!v)return miss(w+': '+why);
+ const pts=S.bonus?2:1;S.score[p]+=pts;S.right[p]++;if(S.bonus)S.bonusPts[p]+=2;S.bonus=false;record(v,S.names[p]);S.msg=`${S.names[p]}: ${w} +${pts}`;S.log.unshift(S.msg);beep(660);if(!done())newTurn(1-p)}
+async function miss(why){const p=S.turn;S.score[p]--;S.wrong[p]++;S.msg=`${S.names[p]}: ${why}, −1`;S.log.unshift(S.msg);beep(180);
+ if(!S.bonus){S.bonus=true;return newTurn(1-p)}
+ S.bonus=false;busy=true;left=0;sync();const v=await robotWord();busy=false;if(S.phase!='play')return;
+ if(v){record(v,'Robot (fallback)');S.log.unshift('Fallback word: '+v.w);if(done())return}else S.log.unshift('No fallback word found. Turn passes.');newTurn(1-p)}
+async function robotWord(){try{const L=S.L||'a',list=await(await fetch(`https://api.datamuse.com/words?sp=${L}*&md=f&max=1000`)).json();
+ const pool=list.filter(x=>{const f=+(x.tags?.find(t=>t[0]=='f')||'f:0').slice(2);return/^[a-z]+$/.test(x.word)&&x.word.length>=S.cfg.min&&!S.used.includes(x.word)&&f>=1});
+ for(let i=0;i<8&&pool.length;i++){const v=await lookup(pool.splice(Math.random()*pool.length|0,1)[0].word);if(v)return{...v}}}catch{}return null}
+async function botTurn(){if(S.phase!='play'||S.turn!=1)return;busy=true;left=deadline-Date.now();const v=await robotWord();busy=false;if(v)play(v.w);else miss('could not find a word')}
+function finish(win,how){if(S.phase=='over')return;S.phase='over';S.win=win;S.how=how||'';S.secs=0|(Date.now()-S.began)/1000;sync()}
+function save(){if(S.saved)return;S.saved=1;const won=S.win==me;stats.games++;if(won){stats.wins++;stats.streak++;party()}else{stats.streak=0;S.win<0?stats.draws++:stats.losses++}stats.best_streak=Math.max(stats.best_streak,stats.streak);stats.total+=S.score[me];stats.words+=S.used.length;stats.best=Math.max(stats.best,S.score[me]);stats.hist=[`${won?'Won':S.win<0?'Drew':'Lost'} ${S.score[me]}:${S.score[1-me]} vs ${S.names[1-me]}`,...stats.hist].slice(0,5);put('wb',stats);push()}
+function quit(){if(S?.phase=='play'&&!confirm('Leave and forfeit this match?'))return;if(S.phase=='play'){if(me==1)conn.send({t:'quit'});else finish(1,'forfeit')}setTimeout(()=>{peer?.destroy();peer=conn=null;S=null;home()},400)}
+function usedAlert(i){i.classList.add('bad');beep(180);if($('pop'))return;const d=document.createElement('div');d.id='pop';d.innerHTML='<div class="card"><h2>This word is already used</h2><p>No points deducted. Try another word.</p><button>OK</button></div>';document.body.append(d);const b=d.querySelector('button');b.onclick=()=>{d.remove();$('w')?.select()};b.focus()}
+function send(){const i=$('w');if(!i)return;const w=i.value.trim();if(!w)return;if(S.used.includes(w.toLowerCase()))return usedAlert(i);i.value='';me==0?play(w):conn.send({t:'word',w})}
+function setCfg(k,v){S.cfg[k]=v;S.ready=solo;sync()}
+const sel=(k,o)=>`<label>${k} <select ${me?'disabled':''} onchange="setCfg('${k}',isNaN(this.value)?this.value:+this.value)">${o.map(x=>`<option ${x==S.cfg[k]?'selected':''}>${x}</option>`).join('')}</select></label>`;
+
+function render(){if(!S)return;const typed=$('w')?.value||'';let h=`<div class="row"><b>Word Battle</b><span class="m">${solo?'Robot match':'Room '+esc(S.code)}</span><button class="q" onclick="quit()">Exit game</button></div>`;
+ if(S.phase=='lobby')h+=`<div class="card"><h2>${esc(S.names[0])} vs ${esc(S.names[1]||'waiting for opponent…')}</h2><div class="row">${sel('time',[60,120,180])}${sel('target',[50,100,150,200,300,500,750,1000])}${sel('min',[2,3,4,5,6])}</div>
+ <p class="m">Time is in seconds. Proper nouns are not accepted as a rule, though the dictionary may list a few.</p>
+ <label><input type="checkbox" ${S.cfg.sound?'checked':''} ${me?'disabled':''} onchange="setCfg('sound',this.checked)"> Sound effects</label><p>${me?`<button onclick="conn.send({t:'ready'})" ${S.ready?'disabled':''}>Accept settings</button>`:`<button onclick="S.began=Date.now();start()" ${S.ready&&S.names[1]?'':'disabled'}>Start match</button>`}</p></div>`;
+ else{const o=1-me,play=S.phase=='play',v=S.vocab[0];if(!play)save();
+ const face='<svg viewBox="0 0 80 80" class="face"><circle cx="40" cy="40" r="39" fill="#1E5F85"/><path d="M14 72c2-22 14-28 26-28s24 6 26 28q-26 14-52 0" fill="#5AA9F0"/><circle cx="40" cy="28" r="15" fill="#FFB39B"/><path d="M24 29c-3-27 37-25 32-2q-7-11-32 2" fill="#5A3A35"/><path d="M37 46h6l4 22-7 8-7-8z" fill="#E5323F"/></svg>';
+ const card=x=>{const W=esc(x.w[0].toUpperCase()+x.w.slice(1));return`<h2>${W}</h2><p>${W} = ${esc(x.hw)}</p><p>👉 ${esc(x.hd||x.def)}</p>${x.ex?`<p>Example:<br>${esc(x.ex)}<br>${esc(x.he)}</p>`:''}<p>One-liner:<br>${W} = ${esc(x.hd||x.hw)} ✅</p><p class="m">${esc(x.def)} · ${esc(x.by)}</p>`};
+ const bar=i=>{const on=play&&S.turn==i,mine=i==me;return`<div class="bar ${mine?'mine':''} ${on?'on':''}">${face}<b class="who">${esc(S.names[i])}</b>${on?'<span class="clock" id="tm"></span>':''}${mine&&on?`<div class="word"><input id="w" autocomplete="off" spellcheck="false" ${busy?'disabled':''} autocapitalize="off" placeholder="${S.L?S.L.toUpperCase()+'...':'Type your word….'}" oninput="this.classList.remove('bad')" onkeydown="if(event.key=='Enter'){event.preventDefault();send()}"><button onclick="send()" ${busy?'disabled':''}>Send</button></div>`:'<div class="dots">……</div>'}</div>`};
+ h+=`<div class="arena"><table class="sc"><tr><th>${esc(S.names[o])}</th><th>${esc(S.names[me])}</th></tr><tr><td>${S.score[o]}</td><td>${S.score[me]}</td></tr></table>`;
+ if(!play)h+=`<div class="card on"><h2>${S.win<0?'Draw':'🏆 '+esc(S.names[S.win])+' wins'} ${S.how}</h2>Words ${S.used.length}, duration ${S.secs}s<br>${[0,1].map(i=>`${esc(S.names[i])}: correct ${S.right[i]}, invalid ${S.wrong[i]}, bonus ${S.bonusPts[i]}`).join('<br>')}</div>`;
+ h+=bar(o)+`<div class="vc">${v?card(v):`<h2>${play?'Start with any word':'No words played'}</h2>`}</div>`+bar(me)+`<p>${esc(S.msg)}</p><p class="m">Words ${S.used.length}/${S.cfg.target}${S.bonus?' · bonus chance':''}</p>`;
+ h+=S.vocab.slice(1).map(x=>`<details class="vc"><summary>${esc(x.w)}</summary>${card(x)}</details>`).join('')+`<div class="card m">${S.log.slice(0,10).map(esc).join('<br>')||'No activity yet.'}</div></div>`}
+ app.innerHTML=h;const i=$('w');if(i){i.value=typed;i.focus()}}
+setInterval(()=>{const t=$('tm');if(!t||busy)return;const ms=Math.max(0,deadline-Date.now()),sec=Math.ceil(ms/1000);t.textContent=sec;t.style.background=`conic-gradient(#E5323F ${360-ms/S.cfg.time*.36}deg,#FFF 0)`;if(!sec&&me==0&&S.phase=='play')miss('time ran out')},250);
+function welcome(){app.innerHTML=`<div class="card" style="text-align:center;margin-top:15vh"><h1>⚔️ Word Battle</h1><p class="m">Think fast. Spell smart. Win the battle.</p><p><button onclick="home()">Play as Guest</button> <button class="q" onclick="account()">Log in / Sign up</button></p></div>`}
+welcome();
+db?.auth.getSession().then(async({data})=>{if(data.session){await load(data.session.user);if(!S)home()}});
+</script></body></html>
