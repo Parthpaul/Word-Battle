@@ -95,9 +95,9 @@ function join(){nm();if(!db)return home('Online play could not load. Refresh the
  ch.on('broadcast',{event:'h'},({payload:d})=>{if(d.to!==key)return;if(d.t=='full')return stop('That room is full.');clearInterval(timer);clearTimeout(fail);const old=S?.vocab.length;S=d.S;deadline=Date.now()+d.left;render();if(S.vocab.length>old)beep(660)})
  .on('presence',{event:'leave'},p=>{if(p.key=='host'&&S&&S.phase!='over')grace=setTimeout(()=>stop('The host disconnected.'),30000)})
  .on('presence',{event:'join'},p=>{if(p.key=='host'){clearTimeout(grace);if(S)conn.send({t:'join',name})}})
- .subscribe(st=>{if(st!='SUBSCRIBED')return;ch.track({});const hello=()=>conn.send({t:'join',name});hello();clearInterval(timer);if(!S)timer=setInterval(hello,2000)});
- fail=setTimeout(()=>stop('Room not found. Check the code and keep the host screen open.'),15000);
- app.innerHTML='<p>Joining room…</p>'}
+ .subscribe((st,err)=>{const el=$('st');if(el)el.textContent=st=='SUBSCRIBED'?'Server connected. Waiting for the host…':'Server: '+st+(err?' '+err.message:'');if(st!='SUBSCRIBED')return;ch.track({});const hello=()=>conn.send({t:'join',name});hello();clearInterval(timer);if(!S)timer=setInterval(hello,2000)});
+ fail=setTimeout(()=>stop('Could not join. Last status: '+($('st')?.textContent||'unknown')),15000);
+ app.innerHTML='<p>Joining room… (version 3)</p><p id="st">Connecting to server…</p><button onclick="location.reload()">Cancel</button>'}
 function sync(){if(conn?.open)conn.send({t:'state',S,left:busy?left:Math.max(0,deadline-Date.now())});render()}
 
 function start(){S.phase='play';S.msg='Start with any word.';newTurn(0)}
