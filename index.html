@@ -1,6 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Word Battle</title>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.js"></script>
 <style>
 :root{--bg:#0B0D14;--card:#1B2232;--p:#8B5CF6;--c:#22D3EE;--ok:#22C55E;--no:#EF4444;--t:#F8FAFC;--m:#94A3B8;color-scheme:dark}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px/1.5 system-ui,sans-serif}
@@ -76,22 +75,29 @@ function home(msg=''){
 const nm=()=>{name=$('nm').value.trim()||'Player';put('wbn',name)};
 function fresh(){return{phase:'lobby',names:[name,''],cfg:{time:60,target:50,min:3,sound:true},score:[0,0],right:[0,0],wrong:[0,0],bonusPts:[0,0],turn:0,L:'',bonus:false,used:[],vocab:[],log:[],ready:false,msg:''}}
 function robot(){nm();solo=true;me=0;S=fresh();S.names[1]='Robot';S.ready=true;render()}
-function host(){nm();solo=false;me=0;S=fresh();const code=Array.from({length:6},()=>'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.random()*31|0]).join('');S.code=code;
- peer=new Peer('wordbattle-'+code);peer.on('open',render);peer.on('error',e=>{if(!conn)home('Could not create the room: '+e.type)});
- peer.on('connection',c=>c.on('data',d=>{
-  if(d.t=='join'){if(conn&&conn!==c&&conn.open){c.send({t:'full'});return}
-   if(S.names[1]&&d.key!==saved){c.send({t:'full'});return}
-   conn=c;saved=d.key;clearTimeout(grace);S.names[1]=String(d.name).slice(0,16);S.msg=S.names[1]+' is connected.';
-   c.on('close',()=>{S.msg=S.names[1]+' is reconnecting (30s)';sync();grace=setTimeout(()=>finish(0,'forfeit'),30000)});sync()}
-  else if(c===conn){if(d.t=='ready'&&S.phase=='lobby'){S.ready=true;sync()}
-   if(d.t=='word'&&S.turn==1)play(String(d.w));if(d.t=='quit')finish(0,'forfeit')}}))}
-function join(){nm();const code=$('code').value.trim().toUpperCase();if(code.length!=6)return home('Enter the 6-character code.');
- solo=false;me=1;S=null;const key=Math.random().toString(36).slice(2);let tries=0;peer=new Peer();
- const link=()=>{conn=peer.connect('wordbattle-'+code,{reliable:true});
-  conn.on('open',()=>{tries=0;conn.send({t:'join',name,key})});
-  conn.on('data',d=>{if(d.t=='full'){peer.destroy();return home('That room is full.')}const old=S?.vocab.length;S=d.S;deadline=Date.now()+d.left;render();if(S.vocab.length>old)beep(660)});
-  conn.on('close',()=>{if(S?.phase!='over'&&++tries<10)setTimeout(link,3000)})};
- peer.on('open',link);peer.on('error',()=>{if(!S)home('Invalid room code, or the host is offline.')});app.innerHTML='<p>Joining room…</p>'}
+function room(code,key){const ch=db.channel('wb-'+code,{config:{broadcast:{self:false},presence:{key}}});peer={destroy(){clearTimeout(grace);db.removeChannel(ch)}};return ch}
+const emit=(ch,event,payload)=>ch.send({type:'broadcast',event,payload});
+function host(){nm();if(!db)return home('Online play could not load. Refresh the page.');solo=false;me=0;saved=null;conn=null;S=fresh();const code=Array.from({length:6},()=>'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.random()*31|0]).join('');S.code=code;
+ const ch=room(code,'host');let ready=false;
+ ch.on('broadcast',{event:'g'},({payload:d})=>{if(!S)return;
+  if(d.t=='join'){if(saved&&d.key!==saved)return emit(ch,'h',{to:d.key,t:'full'});
+   saved=d.key;clearTimeout(grace);conn={open:true,send:x=>emit(ch,'h',{...x,to:d.key})};S.names[1]=String(d.name).slice(0,16);S.msg=S.names[1]+' is connected.';sync()}
+  else if(d.key===saved){if(d.t=='ready'&&S.phase=='lobby'){S.ready=true;sync()}
+   if(d.t=='word'&&S.turn==1)play(String(d.w));if(d.t=='quit'){if(S.phase=='play')finish(0,'forfeit')}}})
+ .on('presence',{event:'leave'},({key})=>{if(key!==saved||!S||S.phase=='over')return;S.msg=S.names[1]+' is reconnecting (30s)';sync();clearTimeout(grace);grace=setTimeout(()=>{if(!S)return;if(S.phase=='play')finish(0,'forfeit');else{saved=conn=null;S.names[1]='';S.ready=false;render()}},30000)})
+ .on('presence',{event:'join'},({key})=>{if(key===saved)clearTimeout(grace)})
+ .subscribe(st=>{if(st=='SUBSCRIBED'){ch.track({});ready=true;render()}else if(!ready&&(st=='CHANNEL_ERROR'||st=='TIMED_OUT')){peer.destroy();S=null;home('Could not connect to the server. Try again.')}});
+ app.innerHTML='<p>Creating room…</p>'}
+function join(){nm();if(!db)return home('Online play could not load. Refresh the page.');const code=$('code').value.trim().toUpperCase();if(code.length!=6)return home('Enter the 6-character code.');
+ solo=false;me=1;S=null;const key=Math.random().toString(36).slice(2),ch=room(code,key);let timer,fail;
+ const stop=msg=>{clearInterval(timer);clearTimeout(fail);peer.destroy();S=null;home(msg)};
+ conn={open:true,send:x=>emit(ch,'g',{...x,key})};
+ ch.on('broadcast',{event:'h'},({payload:d})=>{if(d.to!==key)return;if(d.t=='full')return stop('That room is full.');clearInterval(timer);clearTimeout(fail);const old=S?.vocab.length;S=d.S;deadline=Date.now()+d.left;render();if(S.vocab.length>old)beep(660)})
+ .on('presence',{event:'leave'},p=>{if(p.key=='host'&&S&&S.phase!='over')grace=setTimeout(()=>stop('The host disconnected.'),30000)})
+ .on('presence',{event:'join'},p=>{if(p.key=='host'){clearTimeout(grace);if(S)conn.send({t:'join',name})}})
+ .subscribe(st=>{if(st!='SUBSCRIBED')return;ch.track({});const hello=()=>conn.send({t:'join',name});hello();clearInterval(timer);if(!S)timer=setInterval(hello,2000)});
+ fail=setTimeout(()=>stop('Room not found. Check the code and keep the host screen open.'),15000);
+ app.innerHTML='<p>Joining room…</p>'}
 function sync(){if(conn?.open)conn.send({t:'state',S,left:busy?left:Math.max(0,deadline-Date.now())});render()}
 
 function start(){S.phase='play';S.msg='Start with any word.';newTurn(0)}
